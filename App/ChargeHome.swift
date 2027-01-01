@@ -33,6 +33,9 @@ private struct BatteryDashboard: View {
         ScrollView {
             VStack(spacing: 16) {
                 hero
+                if monitor.reading?.state.isPluggedIn == true && monitor.rules[.target].enabled {
+                    panel { ChargeForecastView(monitor: monitor) }
+                }
                 if !monitor.canNotify {
                     panel {
                         VStack(alignment: .leading, spacing: 12) {
@@ -195,6 +198,7 @@ private struct ChargeDial: View {
 private struct AlertSettings: View {
     let monitor: BatteryMonitor
     @State private var failure: String?
+    @State private var appliedPreset: AlertPreset?
 
     var body: some View {
         List {
@@ -218,6 +222,24 @@ private struct AlertSettings: View {
             } footer: {
                 Text("Delivery and sound follow your iPhone’s Focus, Silent Mode, and notification settings.")
             }
+            Section {
+                ForEach(AlertPreset.allCases) { preset in
+                    Button {
+                        monitor.applyPreset(preset)
+                        appliedPreset = preset
+                    } label: {
+                        LabeledContent(preset.title, value: "\(preset.low)% / \(preset.target)%")
+                    }
+                }
+            } header: {
+                Text("Quick presets")
+            } footer: {
+                if let appliedPreset {
+                    Text("\(appliedPreset.title) applied. Sounds are unchanged. Update any matching Shortcuts thresholds.")
+                } else {
+                    Text("Sets and enables the low battery and charge target alerts. Your sounds and full charge alert stay as set.")
+                }
+            }
             ForEach(AlertKind.allCases) { kind in
                 AlertRuleSection(monitor: monitor, kind: kind, failure: $failure)
             }
@@ -240,6 +262,7 @@ private struct AlertSettings: View {
             }
         }
         .navigationTitle("Alerts")
+        .sensoryFeedback(.selection, trigger: appliedPreset)
         .chargeError($failure)
     }
 
@@ -316,6 +339,19 @@ private struct ShortcutSetup: View {
 
     var body: some View {
         List {
+            Section("Automation check") {
+                LabeledContent("Notifications", value: monitor.canNotify ? "Allowed" : "Off")
+                if let check = monitor.lastShortcutCheck {
+                    LabeledContent("Last action", value: check.kind.title)
+                    LabeledContent("Last result", value: check.result.title)
+                    LabeledContent("Checked") {
+                        Text(check.date, format: .dateTime.month().day().hour().minute())
+                    }
+                } else {
+                    Text("No Shortcuts action recorded yet.")
+                        .foregroundStyle(.secondary)
+                }
+            }
             Section("On your iPhone") {
                 Text("1. Enable notifications and turn on the alert you want in MTR Charge.")
                 Text("2. In Shortcuts, go to Automation → New Automation → Battery Level.")
@@ -329,7 +365,8 @@ private struct ShortcutSetup: View {
                 }
             }
             Section {
-                Text("Create one automation per alert. If you change a percentage here, also change it in Shortcuts. The action checks the current battery and power state, then uses your selected tone.")
+                Text("Run the action manually in Shortcuts to verify it can reach MTR Charge. “Ran · No alert needed” is normal when the battery hasn’t reached the threshold. Test notification delivery separately from the Alerts tab.")
+                Text("Create one automation per alert. If you change a percentage here, also change it in Shortcuts.")
             }
         }
         .navigationTitle("Shortcuts Setup")
@@ -339,24 +376,60 @@ private struct ShortcutSetup: View {
 private struct ChargeHistory: View {
     let monitor: BatteryMonitor
     @State private var confirmClear = false
+    @State private var range: HistoryRange = .week
+
+    private enum HistoryRange: String, CaseIterable {
+        case day = "24 hours"
+        case week = "7 days"
+
+        var seconds: TimeInterval { self == .day ? 86_400 : 7 * 86_400 }
+    }
+
+    private var samples: [BatteryReading] {
+        let cutoff = Date().addingTimeInterval(-range.seconds)
+        return monitor.history.filter { $0.time >= cutoff }
+    }
 
     var body: some View {
         List {
+            Section {
+                NavigationLink {
+                    ChargeSessionsView(monitor: monitor)
+                } label: {
+                    Label("Charging Sessions", systemImage: "powerplug")
+                }
+                NavigationLink {
+                    BatteryHealthJournal(monitor: monitor)
+                } label: {
+                    Label("Battery Health Journal", systemImage: "heart.text.square")
+                }
+            }
             if monitor.history.isEmpty {
                 ContentUnavailableView("No Battery Readings", systemImage: "chart.xyaxis.line",
                                        description: Text("Readings appear here as MTR Charge checks your battery."))
             } else {
                 Section {
-                    Chart(monitor.history) { sample in
-                        PointMark(x: .value("Sampled", sample.time), y: .value("Charge", sample.level))
-                            .foregroundStyle(sample.state.isPluggedIn ? Color.teal : Color.chargeAccent)
-                            .symbolSize(24)
+                    Picker("Period", selection: $range) {
+                        ForEach(HistoryRange.allCases, id: \.self) { range in
+                            Text(range.rawValue).tag(range)
+                        }
                     }
-                    .chartYScale(domain: 0...100)
-                    .frame(height: 172)
-                    .accessibilityLabel("Observed battery percentages over time")
-                    Label("Charging or charged", systemImage: "circle.fill").foregroundStyle(.teal)
-                        .font(.caption)
+                    .pickerStyle(.segmented)
+                    if samples.isEmpty {
+                        Text("No samples in this period.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Chart(samples) { sample in
+                            PointMark(x: .value("Sampled", sample.time), y: .value("Charge", sample.level))
+                                .foregroundStyle(sample.state.isPluggedIn ? Color.teal : Color.chargeAccent)
+                                .symbolSize(24)
+                        }
+                        .chartYScale(domain: 0...100)
+                        .frame(height: 172)
+                        .accessibilityLabel("Observed battery percentages over time")
+                        Label("Charging or charged", systemImage: "circle.fill").foregroundStyle(.teal)
+                            .font(.caption)
+                    }
                 } header: {
                     Text("Battery readings")
                 } footer: {
@@ -383,6 +456,8 @@ private struct ChargeHistory: View {
         .navigationTitle("History")
         .confirmationDialog("Clear stored battery readings?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Clear History", role: .destructive) { monitor.clearHistory() }
+        } message: {
+            Text("This also clears the readings used for Charging Sessions. Your manual Battery Health Journal is kept.")
         }
     }
 }

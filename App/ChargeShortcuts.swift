@@ -33,16 +33,8 @@ struct RunBatteryAlert: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
-        let result = await BatteryMonitor.shared.check(only: alert.alertKind, waitForBattery: true)
-        let message: String
-        switch result {
-        case .sent: message = "Alert sent."
-        case .noAlertNeeded: message = "No alert needed."
-        case .permissionRequired: message = "Enable MTR Charge notifications in Settings."
-        case .unavailable: message = "Battery status is unavailable."
-        case .failed: message = "The alert couldn't be scheduled."
-        }
-        return .result(value: message)
+        let result = await BatteryMonitor.shared.runShortcut(for: alert.alertKind)
+        return .result(value: result.title)
     }
 }
 

@@ -8,5 +8,6 @@ struct ChargeActivityAttributes: ActivityAttributes {
         let pluggedIn: Bool
         let updated: Date
         let target: Int?
+        let estimateMinutes: ClosedRange<Int>?
     }
 }

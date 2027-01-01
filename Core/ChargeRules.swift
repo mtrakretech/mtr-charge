@@ -105,6 +105,36 @@ public struct AlertRule: Codable, Equatable, Sendable {
     public var sound: AlertTone
 }
 
+public enum AlertPreset: String, CaseIterable, Identifiable, Sendable {
+    case everyday, travel, overnight
+
+    public var id: Self { self }
+
+    public var title: String {
+        switch self {
+        case .everyday: "Everyday"
+        case .travel: "Travel"
+        case .overnight: "Overnight"
+        }
+    }
+
+    public var target: Int {
+        switch self {
+        case .everyday: 80
+        case .travel: 95
+        case .overnight: 85
+        }
+    }
+
+    public var low: Int {
+        switch self {
+        case .everyday: 20
+        case .travel: 25
+        case .overnight: 15
+        }
+    }
+}
+
 public struct ChargeRules: Codable, Sendable {
     private struct Delivery: Codable, Sendable {
         let threshold: Int
@@ -128,6 +158,22 @@ public struct ChargeRules: Codable, Sendable {
                 deliveries.removeValue(forKey: kind)
             }
             rules[kind] = rule
+        }
+    }
+
+    public mutating func apply(_ preset: AlertPreset) {
+        var target = self[.target]
+        target.level = preset.target
+        target.enabled = true
+        var low = self[.low]
+        low.level = preset.low
+        low.enabled = true
+        if low.level >= self[.target].level {
+            self[.target] = target
+            self[.low] = low
+        } else {
+            self[.low] = low
+            self[.target] = target
         }
     }
 

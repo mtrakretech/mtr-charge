@@ -16,6 +16,7 @@ struct ChargeLiveWidget: Widget {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("MTR Charge").font(.headline)
                     status(context)
+                    estimate(context)
                 }
                 Spacer(minLength: 4)
                 percentage(context.state.level)
@@ -44,6 +45,7 @@ struct ChargeLiveWidget: Widget {
                                 Text("Target \(target)%").font(.caption)
                             }
                         }
+                        estimate(context)
                     }
                 }
             } compactLeading: {
@@ -71,5 +73,14 @@ struct ChargeLiveWidget: Widget {
     private func percentage(_ level: Int) -> some View {
         Text("\(level)%").monospacedDigit()
             .accessibilityLabel("\(level) percent battery")
+    }
+
+    @ViewBuilder
+    private func estimate(_ context: ActivityViewContext<ChargeActivityAttributes>) -> some View {
+        if !context.isStale, let minutes = context.state.estimateMinutes, let target = context.state.target {
+            Text("~\(minutes.lowerBound)–\(minutes.upperBound) min to \(target)%")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(spark)
+        }
     }
 }

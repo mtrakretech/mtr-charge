@@ -22,6 +22,8 @@ final class BatteryMonitor {
     private(set) var liveActivityEnabled = false
     private(set) var liveActivityRunning = false
     private(set) var lastBackgroundCheck: Date?
+    private(set) var lastShortcutCheck: ShortcutCheck?
+    private(set) var healthEntries: [BatteryHealthEntry]
 
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private let center = UNUserNotificationCenter.current()
@@ -40,6 +42,12 @@ final class BatteryMonitor {
             try? decoder.decode([BatteryReading].self, from: $0)
         } ?? []
         lastBackgroundCheck = defaults.object(forKey: "lastBackgroundCheck") as? Date
+        lastShortcutCheck = defaults.data(forKey: "lastShortcutCheck").flatMap {
+            try? decoder.decode(ShortcutCheck.self, from: $0)
+        }
+        healthEntries = defaults.data(forKey: "healthEntries").flatMap {
+            try? decoder.decode([BatteryHealthEntry].self, from: $0)
+        } ?? []
     }
 
     func start() {
@@ -85,6 +93,34 @@ final class BatteryMonitor {
         Task { await check() }
     }
 
+    func applyPreset(_ preset: AlertPreset) {
+        rules.apply(preset)
+        saveRules()
+        Task { await check() }
+    }
+
+    var estimate: ChargeEstimate? {
+        guard let reading, rules[.target].enabled else { return nil }
+        return ChargeInsights.estimate(in: history, current: reading, target: rules[.target].level)
+    }
+
+    func saveHealthEntry(_ entry: BatteryHealthEntry) {
+        healthEntries.append(entry)
+        healthEntries.sort { $0.date > $1.date }
+        saveHealthJournal()
+    }
+
+    func removeHealthEntries(at offsets: IndexSet) {
+        for index in offsets.reversed() where healthEntries.indices.contains(index) {
+            healthEntries.remove(at: index)
+        }
+        saveHealthJournal()
+    }
+
+    private func saveHealthJournal() {
+        if let data = try? JSONEncoder().encode(healthEntries) { defaults.set(data, forKey: "healthEntries") }
+    }
+
     func clearHistory() {
         history = []
         defaults.removeObject(forKey: "history")
@@ -112,8 +148,26 @@ final class BatteryMonitor {
         return result != .failed
     }
 
-    enum CheckResult: Equatable {
+    enum CheckResult: String, Codable {
         case sent, noAlertNeeded, permissionRequired, unavailable, failed
+
+        var title: String {
+            switch self {
+            case .sent: "Alert sent"
+            case .noAlertNeeded: "Ran · No alert needed"
+            case .permissionRequired: "Notifications are off"
+            case .unavailable: "Battery status unavailable"
+            case .failed: "Couldn’t schedule the notification"
+            }
+        }
+    }
+
+    func runShortcut(for kind: AlertKind) async -> CheckResult {
+        let result = await check(only: kind, waitForBattery: true)
+        let entry = ShortcutCheck(kind: kind, result: result, date: .now)
+        lastShortcutCheck = entry
+        if let data = try? JSONEncoder().encode(entry) { defaults.set(data, forKey: "lastShortcutCheck") }
+        return result
     }
 
     @discardableResult
@@ -250,7 +304,8 @@ final class BatteryMonitor {
     private func activityState(for reading: BatteryReading) -> ChargeActivityAttributes.ContentState {
         let target = rules[.target]
         return .init(level: reading.level, status: reading.state.title, pluggedIn: reading.state.isPluggedIn,
-                     updated: reading.time, target: target.enabled ? target.level : nil)
+                     updated: reading.time, target: target.enabled ? target.level : nil,
+                     estimateMinutes: estimate?.minutes)
     }
 
     private func activityContent(_ state: ChargeActivityAttributes.ContentState)
@@ -272,7 +327,8 @@ final class BatteryMonitor {
                 lastActivityState = nil
             } else if state.pluggedIn {
                 if let last = lastActivityState, last.level == state.level, last.status == state.status,
-                   last.target == state.target, state.updated.timeIntervalSince(last.updated) < 5 * 60 {
+                   last.target == state.target, last.estimateMinutes == state.estimateMinutes,
+                   state.updated.timeIntervalSince(last.updated) < 5 * 60 {
                     continue
                 }
                 await activity.update(activityContent(state))
@@ -280,6 +336,19 @@ final class BatteryMonitor {
             }
         }
     }
+}
+
+struct ShortcutCheck: Codable {
+    let kind: AlertKind
+    let result: BatteryMonitor.CheckResult
+    let date: Date
+}
+
+struct BatteryHealthEntry: Identifiable, Codable {
+    let id: UUID
+    let date: Date
+    let capacity: Int
+    let cycles: Int?
 }
 
 enum MonitorError: LocalizedError {
