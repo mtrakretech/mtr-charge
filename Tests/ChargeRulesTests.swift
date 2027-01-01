@@ -64,4 +64,23 @@ final class ChargeRulesTests: XCTestCase {
         XCTAssertFalse(rules.canDeliver(.target, reading: later))
         XCTAssertTrue(rules.canDeliver(.target, reading: later, fromAutomation: true))
     }
+
+    func testAppearanceModesRoundTripAndTitlesAreUnique() throws {
+        let modes = AppearanceMode.allCases
+        XCTAssertEqual(modes.map(\.title), ["Auto", "Light", "Dark"])
+        for mode in modes {
+            let data = try JSONEncoder().encode(mode)
+            XCTAssertEqual(try JSONDecoder().decode(AppearanceMode.self, from: data), mode)
+        }
+    }
+
+    func testLongAlarmTonesUseBundledFilesAndSystemOptionsStaySilentOrSystem() {
+        XCTAssertEqual(AlertTone.rise.filename, "alarm.wav")
+        XCTAssertEqual(AlertTone.pulse.filename, "beacon.wav")
+        XCTAssertEqual(AlertTone.chime.filename, "gentle.wav")
+        XCTAssertNil(AlertTone.system.filename)
+        XCTAssertNil(AlertTone.silent.filename)
+        XCTAssertEqual(AlertTone.system.title, "iPhone Alarm")
+        XCTAssertEqual(AlertTone.silent.title, "Silent")
+    }
 }

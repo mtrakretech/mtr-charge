@@ -83,17 +83,19 @@ public enum AlertTone: String, Codable, CaseIterable, Identifiable, Sendable {
     public var id: Self { self }
     public var title: String {
         switch self {
-        case .rise: "Rise"
-        case .pulse: "Pulse"
-        case .chime: "Chime"
-        case .system: "System default"
+        case .rise: "Classic Alarm"
+        case .pulse: "Beacon Alarm"
+        case .chime: "Gentle Alarm"
+        case .system: "iPhone Alarm"
         case .silent: "Silent"
         }
     }
 
     public var filename: String? {
         switch self {
-        case .rise, .pulse, .chime: "\(rawValue).wav"
+        case .rise: "alarm.wav"
+        case .pulse: "beacon.wav"
+        case .chime: "gentle.wav"
         case .system, .silent: nil
         }
     }

@@ -15,70 +15,41 @@ struct ChargeHome: View {
 
     var body: some View {
         TabView {
-            NavigationStack { BatteryDashboard(monitor: monitor) }
-                .tabItem { Label("Battery", systemImage: "bolt.circle") }
-            NavigationStack { AlertSettings(monitor: monitor) }
-                .tabItem { Label("Alerts", systemImage: "bell") }
+            NavigationStack { ChargeDashboard(monitor: monitor) }
+                .tabItem { Label("Home", systemImage: "house.fill") }
             NavigationStack { ChargeHistory(monitor: monitor) }
                 .tabItem { Label("History", systemImage: "chart.xyaxis.line") }
+            NavigationStack { ChargeSettings(monitor: monitor) }
+                .tabItem { Label("Settings", systemImage: "gearshape.fill") }
         }
     }
 }
 
-private struct BatteryDashboard: View {
+private struct ChargeDashboard: View {
     let monitor: BatteryMonitor
     @State private var failure: String?
+    @State private var appliedPreset: AlertPreset?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
                 hero
+                if monitor.alertsReady {
+                    statusPanel
+                } else {
+                    setupPanel
+                }
                 if monitor.reading?.state.isPluggedIn == true && monitor.rules[.target].enabled {
-                    panel { ChargeForecastView(monitor: monitor) }
+                    ChargeForecastView(monitor: monitor)
+                        .chargePanel()
                 }
-                if !monitor.canNotify {
-                    panel {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Label("Set up battery alerts", systemImage: "bell.badge")
-                                .font(.headline)
-                            Text("Get notified at your charge target or when it’s time to plug in.")
-                                .foregroundStyle(.secondary)
-                            alertPermissionButton
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                panel {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Label("Live Activity", systemImage: "capsule.fill")
-                            .font(.headline)
-                        Text("See the last sampled charge on your Lock Screen and Dynamic Island. Start it while plugged in.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        Button(monitor.liveActivityRunning ? "End Live Activity" : "Start Live Activity") {
-                            Task {
-                                do { try await monitor.toggleLiveActivity() }
-                                catch { failure = error.localizedDescription }
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
-                        .disabled(!monitor.liveActivityRunning && monitor.reading?.state.isPluggedIn != true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                panel {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("Power status", systemImage: "powerplug")
-                            .font(.headline)
-                        LabeledContent("Low Power Mode", value: monitor.lowPower ? "On" : "Off")
-                        if let reading = monitor.reading {
-                            LabeledContent("Last reading") {
-                                Text(reading.time, format: .dateTime.hour().minute())
-                            }
-                        }
-                    }
-                    .font(.subheadline)
+                targetPanel
+                secondaryAlertsPanel
+                soundPanel
+                testButton
+                if monitor.liveActivityRunning || monitor.reading?.state.isPluggedIn == true {
+                    liveActivityPanel
                 }
             }
             .padding(16)
@@ -88,6 +59,8 @@ private struct BatteryDashboard: View {
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("MTR Charge")
         .refreshable { await monitor.check(waitForBattery: true) }
+        .onDisappear { monitor.stopPreview() }
+        .sensoryFeedback(.selection, trigger: appliedPreset)
         .chargeError($failure)
     }
 
@@ -104,9 +77,13 @@ private struct BatteryDashboard: View {
                 .padding(.vertical, 8)
                 .chargeGlass()
             if monitor.rules[.target].enabled {
-                Text("Charge target · \(monitor.rules[.target].level)%")
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.82))
+                Text("Charge alarm · \(monitor.rules[.target].level)%")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.86))
+            } else {
+                Text("Charge alarm is off")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.72))
             }
         }
         .foregroundStyle(.white)
@@ -114,7 +91,7 @@ private struct BatteryDashboard: View {
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity)
         .background {
-            RoundedRectangle(cornerRadius: 30)
+            RoundedRectangle(cornerRadius: 30, style: .continuous)
                 .fill(LinearGradient(colors: [
                     Color(red: 0.10, green: 0.19, blue: 0.58),
                     Color(red: 0.04, green: 0.06, blue: 0.19)
@@ -123,27 +100,310 @@ private struct BatteryDashboard: View {
         .environment(\.colorScheme, .dark)
     }
 
-    @ViewBuilder
-    private var alertPermissionButton: some View {
-        if monitor.notifications == .denied {
-            SystemSettingsLink(title: "Open Notification Settings")
-        } else {
-            Button("Enable Notifications") {
+    private var setupPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Turn on battery alarms", systemImage: "bell.badge.fill")
+                .font(.title3.weight(.bold))
+            Text("One tap turns on your charge target, low battery, and full charge alarms.")
+                .foregroundStyle(.secondary)
+            Button {
+                Task { await monitor.enableAlerts() }
+            } label: {
+                Label("Turn On Alerts", systemImage: "checkmark.circle.fill")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            if permissionsDenied {
+                SystemSettingsLink(title: "Open iPhone Settings")
+            }
+        }
+        .chargePanel()
+    }
+
+    private var statusPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.title2)
+                    .foregroundStyle(.green)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Battery alarms are on")
+                        .font(.headline)
+                    Text(statusDetail)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if monitor.canNotify && monitor.alarmAccess == .denied {
+                SystemSettingsLink(title: "Allow iPhone Alarms in Settings")
+            }
+        }
+        .chargePanel()
+    }
+
+    private var targetPanel: some View {
+        let low = monitor.rules[.low].level
+        let target = monitor.rules[.target]
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Charge alarm", systemImage: "bolt.badge.clock.fill")
+                    .font(.headline)
+                Spacer()
+                Toggle("Charge alarm", isOn: ruleBinding(\.enabled, kind: .target))
+                    .labelsHidden()
+            }
+            Text("Alert me when charging reaches")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 18) {
+                stepButton("minus", label: "Decrease charge target", disabled: !target.enabled || target.level <= low + 1) {
+                    adjustTarget(by: -1)
+                }
+                Spacer()
+                VStack(spacing: 0) {
+                    Text("\(target.level)%")
+                        .font(.system(size: 58, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                    Text(target.sound.title)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                Spacer()
+                stepButton("plus", label: "Increase charge target", disabled: !target.enabled || target.level >= 99) {
+                    adjustTarget(by: 1)
+                }
+            }
+            .opacity(target.enabled ? 1 : 0.45)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: target.level)
+            Slider(
+                value: targetSliderBinding,
+                in: Double(low + 1)...99,
+                step: 1,
+                onEditingChanged: { editing in
+                    if !editing { Task { await monitor.check() } }
+                }
+            )
+            .tint(.chargeAccent)
+            .disabled(!target.enabled)
+            .accessibilityLabel("Charge target")
+            .accessibilityValue("\(target.level) percent")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Text("Quick presets")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    ForEach(AlertPreset.allCases) { preset in
+                        Button(preset.title) {
+                            monitor.applyPreset(preset)
+                            appliedPreset = preset
+                        }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                    }
+                }
+            }
+        }
+        .chargePanel()
+    }
+
+    private var secondaryAlertsPanel: some View {
+        let low = monitor.rules[.low]
+        let full = monitor.rules[.full]
+        return VStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("Low battery alarm", systemImage: "battery.25percent")
+                        .font(.headline)
+                    Spacer()
+                    Toggle("Low battery alarm", isOn: ruleBinding(\.enabled, kind: .low))
+                        .labelsHidden()
+                }
+                Text("Alert me when battery is low while unplugged.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if low.enabled {
+                    Stepper(value: ruleBinding(\.level, kind: .low), in: 1...(monitor.rules[.target].level - 1)) {
+                        HStack {
+                            Text("Alert at")
+                            Spacer()
+                            Text("\(low.level)% or lower")
+                                .font(.headline.monospacedDigit())
+                        }
+                    }
+                }
+            }
+            Divider()
+            HStack {
+                Label("Full charge alarm", systemImage: "battery.100percent.bolt")
+                    .font(.headline)
+                Spacer()
+                Toggle("Full charge alarm", isOn: ruleBinding(\.enabled, kind: .full))
+                    .labelsHidden()
+            }
+            if full.enabled {
+                Text("Alerts when charging reaches 100%.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .chargePanel()
+    }
+
+    private var soundPanel: some View {
+        let tone = monitor.rules[.target].sound
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Alarm sound", systemImage: "speaker.wave.3.fill")
+                    .font(.headline)
+                Spacer()
+                Picker("Alarm sound", selection: allSoundBinding) {
+                    ForEach(AlertTone.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+            }
+            if tone.filename != nil {
+                Button {
+                    do { try monitor.togglePreview(tone) }
+                    catch { failure = error.localizedDescription }
+                } label: {
+                    Label(monitor.previewingTone == tone ? "Stop Sound" : "Play Long Preview",
+                          systemImage: monitor.previewingTone == tone ? "stop.fill" : "play.fill")
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+            }
+            Text(soundNote)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .chargePanel()
+    }
+
+    private var testButton: some View {
+        Button {
+            Task {
+                do { try await monitor.testAlert(.target) }
+                catch { failure = error.localizedDescription }
+            }
+        } label: {
+            Label("Test Alarm", systemImage: "bell.badge.fill")
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .disabled(!monitor.alertsReady)
+    }
+
+    private var liveActivityPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Lock Screen Card", systemImage: "capsule.fill")
+                .font(.headline)
+            Text("See the last sampled charge on your Lock Screen and Dynamic Island.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Button(monitor.liveActivityRunning ? "End Lock Screen Card" : "Show on Lock Screen") {
                 Task {
-                    do { try await monitor.requestNotifications() }
+                    do { try await monitor.toggleLiveActivity() }
                     catch { failure = error.localizedDescription }
                 }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
+            .disabled(!monitor.liveActivityRunning && monitor.reading?.state.isPluggedIn != true)
         }
+        .chargePanel()
     }
 
-    private func panel<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .padding(18)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
+    private var permissionsDenied: Bool {
+        monitor.notifications == .denied || monitor.alarmAccess == .denied
+    }
+
+    private var statusDetail: String {
+        if monitor.canRingAlarm {
+            return "iPhone Alarm rings until you stop it, even in Silent or Focus."
+        }
+        if monitor.canNotify {
+            return "Long alarm sounds play for up to 29 seconds."
+        }
+        return ""
+    }
+
+    private var soundNote: String {
+        let shared = "Changes all three alerts. "
+        if monitor.canRingAlarm {
+            return shared + "The iPhone alarm rings until you stop it, even in Silent or Focus."
+        }
+        if monitor.alarmAccess == .denied {
+            return shared + "Long notification sounds play up to 29 seconds. Allow iPhone Alarms in Settings to ring until stopped."
+        }
+        if monitor.alarmAccess == .unsupported {
+            return shared + "Long notification sounds play for up to 29 seconds."
+        }
+        return shared + "Long notification sounds play up to 29 seconds. Turn on Alerts to ring like an iPhone alarm."
+    }
+
+    private var allSoundBinding: Binding<AlertTone> {
+        Binding(
+            get: { monitor.rules[.target].sound },
+            set: { monitor.setSoundForAll($0) }
+        )
+    }
+
+    private var targetSliderBinding: Binding<Double> {
+        Binding(
+            get: { Double(monitor.rules[.target].level) },
+            set: { value in
+                var rule = monitor.rules[.target]
+                rule.level = Int(value.rounded())
+                monitor.setRule(rule, for: .target, refresh: false)
+            }
+        )
+    }
+
+    private func ruleBinding<Value>(_ field: WritableKeyPath<AlertRule, Value>,
+                                     kind: AlertKind) -> Binding<Value> {
+        Binding(
+            get: { monitor.rules[kind][keyPath: field] },
+            set: { value in
+                var rule = monitor.rules[kind]
+                rule[keyPath: field] = value
+                monitor.setRule(rule, for: kind)
+            }
+        )
+    }
+
+    private func adjustTarget(by delta: Int) {
+        var rule = monitor.rules[.target]
+        rule.level += delta
+        monitor.setRule(rule, for: .target)
+    }
+
+    private func stepButton(_ systemName: String, label: String, disabled: Bool,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.title3.weight(.bold))
+                .frame(width: 52, height: 52)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.circle)
+        .disabled(disabled)
+        .accessibilityLabel(label)
     }
 }
 
@@ -195,75 +455,116 @@ private struct ChargeDial: View {
     }
 }
 
-private struct AlertSettings: View {
+private struct ChargeSettings: View {
     let monitor: BatteryMonitor
     @State private var failure: String?
-    @State private var appliedPreset: AlertPreset?
 
     var body: some View {
         List {
             Section {
-                LabeledContent("Permission", value: monitor.canNotify ? "Allowed" : "Off")
-                if monitor.canNotify && !monitor.notificationSounds {
-                    LabeledContent("Notification sounds", value: "Off in Settings")
-                    SystemSettingsLink(title: "Open Notification Settings")
-                } else if monitor.notifications == .denied {
-                    SystemSettingsLink(title: "Open Notification Settings")
-                } else if !monitor.canNotify {
-                    Button("Enable Notifications") {
-                        Task {
-                            do { try await monitor.requestNotifications() }
-                            catch { failure = error.localizedDescription }
-                        }
+                Picker("Appearance", selection: appearanceBinding) {
+                    ForEach(AppearanceMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
                     }
                 }
+                .pickerStyle(.segmented)
             } header: {
-                Text("Notifications")
+                Text("Appearance")
             } footer: {
-                Text("Delivery and sound follow your iPhone’s Focus, Silent Mode, and notification settings.")
+                Text("Auto follows your iPhone’s Light or Dark appearance.")
             }
+
             Section {
-                ForEach(AlertPreset.allCases) { preset in
-                    Button {
-                        monitor.applyPreset(preset)
-                        appliedPreset = preset
-                    } label: {
-                        LabeledContent(preset.title, value: "\(preset.low)% / \(preset.target)%")
+                LabeledContent("Alerts", value: alertsStatus)
+                if showsSystemAlarmSupport {
+                    LabeledContent("iPhone Alarm", value: monitor.alarmAccess.title)
+                }
+                if !monitor.alertsReady {
+                    Button("Turn On Alerts") {
+                        Task { await monitor.enableAlerts() }
                     }
                 }
-            } header: {
-                Text("Quick presets")
-            } footer: {
-                if let appliedPreset {
-                    Text("\(appliedPreset.title) applied. Sounds are unchanged. Update any matching Shortcuts thresholds.")
-                } else {
-                    Text("Sets and enables the low battery and charge target alerts. Your sounds and full charge alert stay as set.")
+                if monitor.canNotify && !monitor.notificationSounds {
+                    LabeledContent("Notification Sounds", value: "Off in Settings")
                 }
+                if monitor.notifications == .denied || monitor.alarmAccess == .denied ||
+                    (monitor.canNotify && !monitor.notificationSounds) {
+                    SystemSettingsLink(title: "Open iPhone Settings")
+                }
+                NavigationLink {
+                    AlertCustomizationView(monitor: monitor)
+                } label: {
+                    Label("Customize Each Alert", systemImage: "slider.horizontal.3")
+                }
+            } header: {
+                Text("Battery Alerts")
+            } footer: {
+                Text(alertsFooter)
             }
-            ForEach(AlertKind.allCases) { kind in
-                AlertRuleSection(monitor: monitor, kind: kind, failure: $failure)
-            }
+
             Section {
                 NavigationLink {
                     ShortcutSetup(monitor: monitor)
                 } label: {
-                    Label("Set up a Battery Level automation", systemImage: "bolt.badge.clock")
+                    Label("Shortcuts Automation", systemImage: "bolt.badge.clock")
                 }
                 LabeledContent("Background App Refresh", value: refreshTitle)
                 if let date = monitor.lastBackgroundCheck {
-                    LabeledContent("Last background check") {
+                    LabeledContent("Last Background Check") {
                         Text(date, format: .dateTime.month().day().hour().minute())
                     }
                 }
             } header: {
-                Text("When MTR Charge is closed")
+                Text("When MTR Charge Is Closed")
             } footer: {
-                Text("iOS decides when background checks run. For threshold alerts while the app is closed, set up a personal automation in Shortcuts.")
+                Text("iOS decides when background checks run. For threshold alerts with the app closed, add a personal Battery Level automation in Shortcuts.")
+            }
+
+            Section("Power Status") {
+                LabeledContent("Low Power Mode", value: monitor.lowPower ? "On" : "Off")
+                if let reading = monitor.reading {
+                    LabeledContent("Last Reading") {
+                        Text(reading.time, format: .dateTime.hour().minute())
+                    }
+                }
+            }
+
+            Section("Privacy") {
+                Text("Your battery readings, settings, and journal stay on this iPhone. No account, ads, or tracking.")
+                    .foregroundStyle(.secondary)
             }
         }
-        .navigationTitle("Alerts")
-        .sensoryFeedback(.selection, trigger: appliedPreset)
+        .navigationTitle("Settings")
+        .onDisappear { monitor.stopPreview() }
         .chargeError($failure)
+    }
+
+    private var appearanceBinding: Binding<AppearanceMode> {
+        Binding(
+            get: { monitor.appearance },
+            set: { monitor.setAppearance($0) }
+        )
+    }
+
+    private var showsSystemAlarmSupport: Bool {
+        if #available(iOS 26.0, *) { return true }
+        return false
+    }
+
+    private var alertsStatus: String {
+        if monitor.canRingAlarm { return "On · iPhone Alarm" }
+        if monitor.canNotify { return "On · Notifications" }
+        return "Off"
+    }
+
+    private var alertsFooter: String {
+        if monitor.canRingAlarm {
+            return "iPhone Alarms ring like the Clock app and stay loud until you stop them."
+        }
+        if monitor.alarmAccess == .denied {
+            return "Notifications work now. Allow iPhone Alarms in Settings to ring until stopped."
+        }
+        return "On iOS 26 or later, iPhone Alarms ring until stopped. Older versions use long notification sounds."
     }
 
     private var refreshTitle: String {
@@ -273,6 +574,26 @@ private struct AlertSettings: View {
         case .restricted: "Restricted"
         @unknown default: "Unavailable"
         }
+    }
+}
+
+private struct AlertCustomizationView: View {
+    let monitor: BatteryMonitor
+    @State private var failure: String?
+
+    var body: some View {
+        List {
+            ForEach(AlertKind.allCases) { kind in
+                AlertRuleSection(monitor: monitor, kind: kind, failure: $failure)
+            }
+            Section {
+                Text("Each alert can use its own sound. You can also change all three sounds together from Home.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("Customize Alerts")
+        .onDisappear { monitor.stopPreview() }
+        .chargeError($failure)
     }
 }
 
@@ -292,24 +613,24 @@ private struct AlertRuleSection: View {
             } else {
                 LabeledContent("Battery level", value: "100%")
             }
-            Picker("Alert tone", selection: binding(\.sound)) {
+            Picker("Alarm sound", selection: binding(\.sound)) {
                 ForEach(AlertTone.allCases) { tone in
                     Text(tone.title).tag(tone)
                 }
             }
             if rule.sound.filename != nil {
-                Button("Preview Tone") {
-                    do { try monitor.preview(rule.sound) }
+                Button(monitor.previewingTone == rule.sound ? "Stop Sound" : "Play Long Preview") {
+                    do { try monitor.togglePreview(rule.sound) }
                     catch { failure = error.localizedDescription }
                 }
             }
-            Button("Send Test Notification") {
+            Button("Test This Alarm") {
                 Task {
                     do { try await monitor.testAlert(kind) }
                     catch { failure = error.localizedDescription }
                 }
             }
-            .disabled(!monitor.canNotify)
+            .disabled(!monitor.alertsReady)
         } header: {
             Label(kind.title, systemImage: kind.icon)
         }
@@ -326,11 +647,14 @@ private struct AlertRuleSection: View {
     }
 
     private func binding<Value>(_ field: WritableKeyPath<AlertRule, Value>) -> Binding<Value> {
-        Binding(get: { rule[keyPath: field] }, set: { value in
-            var updated = rule
-            updated[keyPath: field] = value
-            monitor.setRule(updated, for: kind)
-        })
+        Binding(
+            get: { monitor.rules[kind][keyPath: field] },
+            set: { value in
+                var updated = monitor.rules[kind]
+                updated[keyPath: field] = value
+                monitor.setRule(updated, for: kind)
+            }
+        )
     }
 }
 
@@ -340,7 +664,7 @@ private struct ShortcutSetup: View {
     var body: some View {
         List {
             Section("Automation check") {
-                LabeledContent("Notifications", value: monitor.canNotify ? "Allowed" : "Off")
+                LabeledContent("Alerts", value: monitor.alertsReady ? "On" : "Off")
                 if let check = monitor.lastShortcutCheck {
                     LabeledContent("Last action", value: check.kind.title)
                     LabeledContent("Last result", value: check.result.title)
@@ -353,7 +677,7 @@ private struct ShortcutSetup: View {
                 }
             }
             Section("On your iPhone") {
-                Text("1. Enable notifications and turn on the alert you want in MTR Charge.")
+                Text("1. Turn on Alerts and the alert you want in MTR Charge.")
                 Text("2. In Shortcuts, go to Automation → New Automation → Battery Level.")
                 Text("3. Set the percentage shown below. Select Equals and choose Run Immediately.")
                 Text("4. Add MTR Charge’s Run Battery Alert action. Set Alert to the matching rule, then save.")
@@ -365,7 +689,7 @@ private struct ShortcutSetup: View {
                 }
             }
             Section {
-                Text("Run the action manually in Shortcuts to verify it can reach MTR Charge. “Ran · No alert needed” is normal when the battery hasn’t reached the threshold. Test notification delivery separately from the Alerts tab.")
+                Text("Run the action manually in Shortcuts to verify it can reach MTR Charge. “Ran · No alert needed” is normal when the battery hasn’t reached the threshold. Test notification delivery separately from Home or Customize Alerts.")
                 Text("Create one automation per alert. If you change a percentage here, also change it in Shortcuts.")
             }
         }
@@ -392,18 +716,6 @@ private struct ChargeHistory: View {
 
     var body: some View {
         List {
-            Section {
-                NavigationLink {
-                    ChargeSessionsView(monitor: monitor)
-                } label: {
-                    Label("Charging Sessions", systemImage: "powerplug")
-                }
-                NavigationLink {
-                    BatteryHealthJournal(monitor: monitor)
-                } label: {
-                    Label("Battery Health Journal", systemImage: "heart.text.square")
-                }
-            }
             if monitor.history.isEmpty {
                 ContentUnavailableView("No Battery Readings", systemImage: "chart.xyaxis.line",
                                        description: Text("Readings appear here as MTR Charge checks your battery."))
@@ -416,7 +728,7 @@ private struct ChargeHistory: View {
                     }
                     .pickerStyle(.segmented)
                     if samples.isEmpty {
-                        Text("No samples in this period.")
+                        Text("No readings in this period.")
                             .foregroundStyle(.secondary)
                     } else {
                         Chart(samples) { sample in
@@ -431,10 +743,28 @@ private struct ChargeHistory: View {
                             .font(.caption)
                     }
                 } header: {
-                    Text("Battery readings")
+                    Text("Battery Readings")
                 } footer: {
-                    Text("Up to 500 readings from the last seven days, stored on this iPhone. Gaps are periods without samples.")
+                    Text("Up to 500 readings from the last seven days, stored on this iPhone. Gaps are periods without readings.")
                 }
+            }
+
+            Section {
+                NavigationLink {
+                    ChargeSessionsView(monitor: monitor)
+                } label: {
+                    Label("Charging Sessions", systemImage: "powerplug")
+                }
+                NavigationLink {
+                    BatteryHealthJournal(monitor: monitor)
+                } label: {
+                    Label("Battery Health Journal", systemImage: "heart.text.square")
+                }
+            } header: {
+                Text("Details")
+            }
+
+            if !monitor.history.isEmpty {
                 Section("Recent") {
                     ForEach(monitor.history.suffix(30).reversed()) { sample in
                         LabeledContent {
@@ -481,6 +811,18 @@ private extension View {
         } else {
             background(.ultraThinMaterial, in: Capsule())
         }
+    }
+
+    func chargePanel() -> some View {
+        self
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemGroupedBackground),
+                        in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(Color.primary.opacity(0.06), lineWidth: 1)
+            }
     }
 
     func chargeError(_ error: Binding<String?>) -> some View {

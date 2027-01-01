@@ -1,6 +1,17 @@
 import BackgroundTasks
+import ChargeCore
 import SwiftUI
 import UserNotifications
+
+extension AppearanceMode {
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
 
 @main
 struct MTRChargeApp: App {
@@ -12,6 +23,7 @@ struct MTRChargeApp: App {
         WindowGroup {
             ChargeHome(monitor: monitor)
                 .tint(.chargeAccent)
+                .preferredColorScheme(monitor.appearance.colorScheme)
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     if phase == .active {
                         Task {
@@ -19,6 +31,7 @@ struct MTRChargeApp: App {
                             await monitor.check(waitForBattery: true)
                         }
                     } else if phase == .background {
+                        monitor.stopPreview()
                         Task { await monitor.scheduleRefresh() }
                     }
                 }

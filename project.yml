@@ -45,6 +45,7 @@ targets:
         UIBackgroundModes: [fetch]
         BGTaskSchedulerPermittedIdentifiers: [work.mtrsoft.charge.refresh]
         NSSupportsLiveActivities: true
+        NSAlarmKitUsageDescription: MTR Charge uses iPhone alarms to ring when your battery reaches your chosen level.
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

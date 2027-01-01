@@ -24,6 +24,9 @@ final class BatteryMonitor {
     private(set) var lastBackgroundCheck: Date?
     private(set) var lastShortcutCheck: ShortcutCheck?
     private(set) var healthEntries: [BatteryHealthEntry]
+    private(set) var appearance: AppearanceMode
+    private(set) var alarmAccess: AlarmAccess = .unsupported
+    private(set) var previewingTone: AlertTone?
 
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private let center = UNUserNotificationCenter.current()
@@ -48,6 +51,7 @@ final class BatteryMonitor {
         healthEntries = defaults.data(forKey: "healthEntries").flatMap {
             try? decoder.decode([BatteryHealthEntry].self, from: $0)
         } ?? []
+        appearance = defaults.string(forKey: "appearance").flatMap { AppearanceMode(rawValue: $0) } ?? .system
     }
 
     func start() {
@@ -75,22 +79,51 @@ final class BatteryMonitor {
         backgroundStatus = UIApplication.shared.backgroundRefreshStatus
         liveActivityEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
         liveActivityRunning = currentActivity != nil
+        alarmAccess = ChargeSystemAlarm.access
     }
 
     var canNotify: Bool {
         notifications == .authorized || notifications == .provisional || notifications == .ephemeral
     }
 
-    func requestNotifications() async throws {
-        _ = try await center.requestAuthorization(options: [.alert, .sound])
+    var canRingAlarm: Bool {
+        alarmAccess == .authorized
+    }
+
+    var alertsReady: Bool {
+        canNotify || canRingAlarm
+    }
+
+    func enableAlerts() async {
+        if #available(iOS 26.0, *) {
+            _ = await ChargeSystemAlarm.requestAuthorization()
+        }
+        if !canNotify {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+        }
         await refreshPermissions()
         await check()
     }
 
-    func setRule(_ rule: AlertRule, for kind: AlertKind) {
+    func setAppearance(_ mode: AppearanceMode) {
+        appearance = mode
+        defaults.set(mode.rawValue, forKey: "appearance")
+    }
+
+    func setSoundForAll(_ sound: AlertTone) {
+        stopPreview()
+        for kind in AlertKind.allCases {
+            var rule = rules[kind]
+            rule.sound = sound
+            rules[kind] = rule
+        }
+        saveRules()
+    }
+
+    func setRule(_ rule: AlertRule, for kind: AlertKind, refresh: Bool = true) {
         rules[kind] = rule
         saveRules()
-        Task { await check() }
+        if refresh { Task { await check() } }
     }
 
     func applyPreset(_ preset: AlertPreset) {
@@ -194,10 +227,11 @@ final class BatteryMonitor {
                   !inFlight.contains(kind) else {
                 continue
             }
-            guard canNotify else { return .permissionRequired }
+            guard alertsReady else { return .permissionRequired }
             let rule = rules[kind]
             inFlight.insert(kind)
             do {
+                stopPreview()
                 try await sendAlert(kind, level: latest.level, tone: rule.sound)
                 rules.markDelivered(kind, rule: rule)
                 if let reading { rules.rearm(for: reading) }
@@ -215,16 +249,41 @@ final class BatteryMonitor {
 
     func testAlert(_ kind: AlertKind) async throws {
         await refreshPermissions()
-        guard canNotify else { throw MonitorError.notificationsDisabled }
+        guard alertsReady else { throw MonitorError.notificationsDisabled }
+        stopPreview()
         let rule = rules[kind]
         try await sendAlert(kind, level: rule.level, tone: rule.sound, isTest: true)
     }
 
-    func preview(_ sound: AlertTone) throws {
+    func togglePreview(_ sound: AlertTone) throws {
+        if previewingTone == sound {
+            stopPreview()
+            return
+        }
+        stopPreview()
         guard let filename = sound.filename,
               let url = Bundle.main.url(forResource: filename, withExtension: nil) else { return }
-        audio = try AVAudioPlayer(contentsOf: url)
-        guard audio?.play() == true else { throw MonitorError.soundUnavailable }
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .default, options: [])
+        try session.setActive(true)
+        let player = try AVAudioPlayer(contentsOf: url)
+        player.numberOfLoops = -1
+        player.volume = 1
+        player.prepareToPlay()
+        guard player.play() else {
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            throw MonitorError.soundUnavailable
+        }
+        audio = player
+        previewingTone = sound
+    }
+
+    func stopPreview() {
+        guard audio != nil || previewingTone != nil else { return }
+        audio?.stop()
+        audio = nil
+        previewingTone = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     func toggleLiveActivity() async throws {
@@ -284,6 +343,15 @@ final class BatteryMonitor {
     }
 
     private func sendAlert(_ kind: AlertKind, level: Int, tone: AlertTone, isTest: Bool = false) async throws {
+        if canRingAlarm && tone != .silent {
+            do {
+                try await ChargeSystemAlarm.ring(kind: kind, level: level, tone: tone, isTest: isTest)
+                return
+            } catch {
+                // Fall back to a long notification if the system alarm could not be scheduled.
+            }
+        }
+        guard canNotify else { throw MonitorError.notificationsDisabled }
         let content = UNMutableNotificationContent()
         content.title = isTest ? "\(kind.title) · Test" : kind.title
         switch kind {
@@ -356,7 +424,7 @@ enum MonitorError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notificationsDisabled: "Allow notifications for MTR Charge in Settings first."
+        case .notificationsDisabled: "Turn on Alerts for MTR Charge in Settings first."
         case .soundUnavailable: "This sound could not be played."
         case .liveDisabled: "Allow Live Activities for MTR Charge in Settings first."
         case .connectCharger: "Connect your iPhone to power before starting a charging Live Activity."
