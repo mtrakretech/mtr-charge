@@ -84,7 +84,8 @@ jobs:
           archive="$RUNNER_TEMP/MTRCharge.xcarchive"
           xcodebuild archive -project MTRCharge.xcodeproj -scheme MTRCharge \
             -destination 'generic/platform=iOS' -archivePath "$archive" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$CHARGE_BUILD_NUMBER" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_IDENTITY="Apple Distribution" \
+            CURRENT_PROJECT_VERSION="$CHARGE_BUILD_NUMBER" \
             "${auth[@]}"
 
           options="$RUNNER_TEMP/ExportOptions.plist"
