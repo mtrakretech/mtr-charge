@@ -20,9 +20,10 @@ The app samples iOS battery events while running and requests discretionary Back
 
 To use battery events from the system while the app is closed, create a personal Battery Level automation in Shortcuts. Set the trigger to **Equals** at the matching percentage, choose **Run Immediately**, and add **MTR Charge → Run Battery Alert** with the corresponding alert selected. Update both the automation and the app if you change a threshold. The app includes the same setup steps under Alerts.
 
-## TestFlight
+## GitHub Actions and TestFlight
 
 - App record: `MTR Charge` (`work.mtrsoft.charge`). Embedded WidgetKit extension: `work.mtrsoft.charge.liveactivity`.
-- On Codemagic, `ios-check` runs the rules tests and compiles the iOS targets without signing. `ios-testflight` uses the existing `TaskFlow Codemagic Admin` integration name from the MTR Pass reference. It requires App Store distribution profiles for **both** bundle identifiers.
-- The signed workflow uploads to App Store Connect for TestFlight processing. It does not assign external testers or submit for App Review. Increase `CURRENT_PROJECT_VERSION` in `project.yml` for subsequent uploads.
+- The **iOS build and TestFlight** workflow runs Swift tests and builds the app and extension on macOS. Run it manually from `main` with **publish** enabled to sign and upload a build. The workflow assigns a unique build number per run and attempt.
+- Signing uses the Actions variable `APPLE_TEAM_ID` and repository secrets `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_PRIVATE_KEY` (the full `.p8` file). The App Store Connect team API key needs permission for automatic provisioning and uploading builds.
+- The signed workflow uploads for TestFlight processing. It does not assign external testers or submit for App Review.
 - On iPhone, verify each test tone, the Shortcuts automation with the app closed and the screen locked, and Live Activity refresh/stale behavior before inviting testers.
