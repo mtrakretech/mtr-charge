@@ -1,0 +1,46 @@
+workflows:
+  ios-check:
+    name: MTR Charge — build and test
+    instance_type: mac_mini_m2
+    max_build_duration: 25
+    environment:
+      xcode: latest
+    scripts:
+      - name: Test alert logic and compile the iOS app and extension
+        script: |
+          set -eo pipefail
+          swift test
+          command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          xcodegen generate
+          xcodebuild -project MTRCharge.xcodeproj -scheme MTRCharge \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build | tee build.log
+    artifacts:
+      - build.log
+
+  ios-testflight:
+    name: MTR Charge — upload to TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    integrations:
+      app_store_connect: TaskFlow Codemagic Admin
+    environment:
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: work.mtrsoft.charge
+    scripts:
+      - name: Build signed IPA
+        script: |
+          set -eo pipefail
+          swift test
+          command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          xcodegen generate
+          xcode-project use-profiles --project MTRCharge.xcodeproj
+          xcode-project build-ipa --project MTRCharge.xcodeproj --scheme MTRCharge
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
