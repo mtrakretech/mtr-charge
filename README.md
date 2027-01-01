@@ -28,6 +28,6 @@ Charging session durations cover only observed readings. Clearing battery histor
 
 - App record: `MTR Charge` (`work.mtrsoft.charge`). Embedded WidgetKit extension: `work.mtrsoft.charge.liveactivity`.
 - The **iOS build and TestFlight** workflow runs the Swift package tests on Linux and uses Xcode on macOS to compile the app and extension. Run it manually from `main` with **publish** enabled to sign and upload a build. The workflow assigns a unique build number per run and attempt. If one macOS runner is slow to start, select the other architecture in **mac_runner** when dispatching.
-- Signing uses the Actions variable `APPLE_TEAM_ID` and repository secrets `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_PRIVATE_KEY` (the full `.p8` file). The App Store Connect team API key needs permission for automatic provisioning and uploading builds.
+- Signing uses the Actions variable `APPLE_TEAM_ID` and repository secrets `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_PRIVATE_KEY` (the full `.p8` file). The App Store Connect team API key needs permission for automatic provisioning and cloud distribution signing. An App Manager key can upload but did not have cloud signing access for this team.
 - The signed workflow uploads for TestFlight processing. It does not assign external testers or submit for App Review.
 - On iPhone, verify each test tone, the Shortcuts automation with the app closed and the screen locked, and Live Activity refresh/stale behavior before inviting testers.

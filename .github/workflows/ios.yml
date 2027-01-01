@@ -42,12 +42,18 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Choose build number and generate Xcode project
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
           xcodebuild -version
-          brew install xcodegen
-          xcodegen generate
+          tools_dir="$RUNNER_TEMP/xcodegen-tools"
+          mkdir -p "$tools_dir"
+          archive="$tools_dir/xcodegen.zip"
+          curl --fail --location --retry 3 --silent --show-error \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip \
+            --output "$archive"
+          printf '%s  %s\n' 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b "$archive" |
+            shasum -a 256 --check
+          ditto -x -k "$archive" "$tools_dir"
+          "$tools_dir/xcodegen/bin/xcodegen" generate
           echo "CHARGE_BUILD_NUMBER=$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
       - name: Build app and Live Activity for iOS Simulator
         if: env.PUBLISH != 'true'
