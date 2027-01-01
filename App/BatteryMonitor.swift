@@ -105,6 +105,14 @@ final class BatteryMonitor {
         await check()
     }
 
+    func enableSystemAlarm() async {
+        if #available(iOS 26.0, *) {
+            _ = await ChargeSystemAlarm.requestAuthorization()
+        }
+        await refreshPermissions()
+        await check()
+    }
+
     func setAppearance(_ mode: AppearanceMode) {
         appearance = mode
         defaults.set(mode.rawValue, forKey: "appearance")

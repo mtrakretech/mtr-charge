@@ -131,12 +131,28 @@ private struct ChargeDashboard: View {
                     .foregroundStyle(.green)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Battery alarms are on")
+                    Text("Battery alerts are on")
                         .font(.headline)
                     Text(statusDetail)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
+            }
+            if monitor.alarmAccess == .notDetermined {
+                Divider()
+                Text("Turn on iPhone Alarm to ring like the Clock app until you stop it, even in Silent or Focus.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Button {
+                    Task { await monitor.enableSystemAlarm() }
+                } label: {
+                    Label("Set Up iPhone Alarm", systemImage: "alarm.fill")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 2)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
             }
             if monitor.canNotify && monitor.alarmAccess == .denied {
                 SystemSettingsLink(title: "Allow iPhone Alarms in Settings")
@@ -338,7 +354,10 @@ private struct ChargeDashboard: View {
             return "iPhone Alarm rings until you stop it, even in Silent or Focus."
         }
         if monitor.canNotify {
-            return "Long alarm sounds play for up to 29 seconds."
+            if monitor.alarmAccess == .notDetermined {
+                return "Notifications work now. Turn on iPhone Alarm below to ring until stopped."
+            }
+            return "Long notification sounds play once for up to 29 seconds."
         }
         return ""
     }
@@ -479,6 +498,13 @@ private struct ChargeSettings: View {
                 if showsSystemAlarmSupport {
                     LabeledContent("iPhone Alarm", value: monitor.alarmAccess.title)
                 }
+                if monitor.alarmAccess == .notDetermined {
+                    Button {
+                        Task { await monitor.enableSystemAlarm() }
+                    } label: {
+                        Label("Set Up iPhone Alarm", systemImage: "alarm.fill")
+                    }
+                }
                 if !monitor.alertsReady {
                     Button("Turn On Alerts") {
                         Task { await monitor.enableAlerts() }
@@ -509,6 +535,9 @@ private struct ChargeSettings: View {
                     Label("Shortcuts Automation", systemImage: "bolt.badge.clock")
                 }
                 LabeledContent("Background App Refresh", value: refreshTitle)
+                if monitor.backgroundStatus != .available {
+                    SystemSettingsLink(title: "Turn On Background App Refresh")
+                }
                 if let date = monitor.lastBackgroundCheck {
                     LabeledContent("Last Background Check") {
                         Text(date, format: .dateTime.month().day().hour().minute())
@@ -517,7 +546,7 @@ private struct ChargeSettings: View {
             } header: {
                 Text("When MTR Charge Is Closed")
             } footer: {
-                Text("iOS decides when background checks run. For threshold alerts with the app closed, add a personal Battery Level automation in Shortcuts.")
+                Text("For reliable alerts while MTR Charge is closed, turn on Background App Refresh and add a personal Battery Level automation in Shortcuts. iOS decides when background checks run on its own.")
             }
 
             Section("Power Status") {
@@ -563,6 +592,9 @@ private struct ChargeSettings: View {
         }
         if monitor.alarmAccess == .denied {
             return "Notifications work now. Allow iPhone Alarms in Settings to ring until stopped."
+        }
+        if monitor.alarmAccess == .notDetermined {
+            return "Notifications work now. Tap Set Up iPhone Alarm above so alerts ring like the Clock app until stopped."
         }
         return "On iOS 26 or later, iPhone Alarms ring until stopped. Older versions use long notification sounds."
     }
