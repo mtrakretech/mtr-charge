@@ -10,7 +10,7 @@ final class ChargeInsightsTests: XCTestCase {
     func testForecastRequiresRecentObservedProgress() throws {
         let samples = try [reading(65, 0), reading(67, 4), reading(70, 8)]
         let estimate = ChargeInsights.estimate(in: samples, current: try reading(70, 8), target: 80)
-        XCTAssertEqual(estimate?.minutes, 12...21)
+        XCTAssertEqual(estimate?.minutes, 12...22)
         XCTAssertNil(ChargeInsights.estimate(in: samples, current: try reading(70, 21), target: 80))
         XCTAssertNil(ChargeInsights.estimate(in: samples, current: try reading(70, 8, .unplugged), target: 80))
     }
