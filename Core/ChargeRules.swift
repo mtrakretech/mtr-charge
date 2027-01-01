@@ -21,7 +21,7 @@ public struct BatteryReading: Codable, Identifiable, Sendable {
     public let level: Int
     public let state: ChargeState
 
-    public init?(level: Int, state: ChargeState, time: Date = .now) {
+    public init?(level: Int, state: ChargeState, time: Date = Date()) {
         guard (0...100).contains(level) else { return nil }
         self.time = time
         self.level = level
@@ -152,7 +152,7 @@ public struct ChargeRules: Codable, Sendable {
             reading.time.timeIntervalSince(delivery.time) >= 10 * 60
     }
 
-    public mutating func markDelivered(_ kind: AlertKind, rule: AlertRule, time: Date = .now) {
+    public mutating func markDelivered(_ kind: AlertKind, rule: AlertRule, time: Date = Date()) {
         let current = self[kind]
         if current.enabled && current.level == rule.level {
             deliveries[kind] = Delivery(threshold: rule.level, time: time)
